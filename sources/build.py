@@ -70,10 +70,7 @@ def build():
     import base64, hashlib
     inline = re.search(r"<script>(.*?)</script>", (SRC / "partials/head.html").read_text()).group(1)
     sha = base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode()
-    ht = DIST / ".htaccess"
-    ht.write_text(ht.read_text().replace("sha256-REPLACE", "sha256-" + sha))
-
-    head = (SRC / "partials/head.html").read_text()
+    head = (SRC / "partials/head.html").read_text().replace("sha256-REPLACE", "sha256-" + sha)
     # empreinte des fichiers CSS/JS : force le navigateur à recharger après chaque modif
     for rel in ("assets/css/site.css", "assets/js/site.js"):
         v = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()[:8]
@@ -129,7 +126,7 @@ def build_github(base="/LCDJsite"):
     if gh.exists():
         shutil.rmtree(gh)
     shutil.copytree(DIST, gh)
-    for f in (".htaccess", "contact.php", "sitemap.xml"):
+    for f in (".htaccess", "assets/.htaccess", "contact.php", "sitemap.xml"):
         (gh / f).unlink(missing_ok=True)
     (gh / ".nojekyll").write_text("")
     (gh / "robots.txt").write_text("User-agent: *\nDisallow: /\n")

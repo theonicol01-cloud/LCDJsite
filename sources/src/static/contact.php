@@ -70,12 +70,67 @@ $corps = "Nouvelle demande depuis le site lacuisinedejeanine.fr\n\n"
        . "Message :\n" . ($message ?: '—') . "\n\n"
        . "---\nEnvoyé le " . date('d/m/Y à H:i') . "\n";
 
-$headers = [
-    'From' => 'Site La Cuisine de Jeanine <' . $FROM . '>',
-    'Reply-To' => $email,
-    'Content-Type' => 'text/plain; charset=UTF-8',
-    'X-Mailer' => 'PHP',
-];
-$ok = mail($DEST, '=?UTF-8?B?' . base64_encode($sujet) . '?=', $corps, $headers, '-f' . $FROM);
+// --- envoi : SMTP authentifié via la boîte contact@ (mails signés DKIM, pas de spam) ---
+// Les identifiants sont dans mail-config.php, rangé HORS de public_html (un dossier au-dessus).
+$cfg = null;
+foreach ([__DIR__ . '/../mail-config.php', __DIR__ . '/mail-config.php'] as $f) {
+    if (is_file($f)) { $cfg = require $f; break; }
+}
+
+$subjectEnc = '=?UTF-8?B?' . base64_encode($sujet) . '?=';
+
+if (is_array($cfg) && !empty($cfg['pass'])) {
+    $ok = smtp_send($cfg, $DEST, $subjectEnc, $corps, $email);
+} else {
+    // repli : fonction mail() de l'hébergement (risque de spam)
+    $headers = [
+        'From' => 'Site La Cuisine de Jeanine <' . $FROM . '>',
+        'Reply-To' => $email,
+        'Content-Type' => 'text/plain; charset=UTF-8',
+    ];
+    $ok = mail($DEST, $subjectEnc, $corps, $headers, '-f' . $FROM);
+}
 
 reply($ok, $ok ? '' : "L'envoi a échoué. Écrivez-nous à contact@lacuisinedejeanine.fr.");
+
+function smtp_send(array $cfg, string $to, string $subject, string $body, string $replyTo): bool {
+    $user = $cfg['user'] ?? 'contact@lacuisinedejeanine.fr';
+    $host = $cfg['host'] ?? 'ssl://smtp.hostinger.com';
+    $port = (int)($cfg['port'] ?? 465);
+    $fp = @stream_socket_client($host . ':' . $port, $errno, $errstr, 15);
+    if (!$fp) { error_log("LCDJ SMTP connexion: $errstr"); return false; }
+    stream_set_timeout($fp, 15);
+    $read = function () use ($fp): string {
+        $out = '';
+        while (($line = fgets($fp, 515)) !== false) { $out .= $line; if (isset($line[3]) && $line[3] === ' ') break; }
+        return $out;
+    };
+    $cmd = function (string $c, array $expect) use ($fp, $read): bool {
+        if ($c !== '') fwrite($fp, $c . "\r\n");
+        $r = $read();
+        if (!in_array(substr($r, 0, 3), $expect, true)) { error_log('LCDJ SMTP: ' . trim($r)); return false; }
+        return true;
+    };
+    $domain = substr(strrchr($user, '@'), 1) ?: 'localhost';
+    $headers = 'Date: ' . date('r') . "\r\n"
+        . 'Message-ID: <' . bin2hex(random_bytes(12)) . '@' . $domain . ">\r\n"
+        . 'From: =?UTF-8?B?' . base64_encode('Site La Cuisine de Jeanine') . "?= <$user>\r\n"
+        . "To: <$to>\r\n"
+        . "Reply-To: <$replyTo>\r\n"
+        . "Subject: $subject\r\n"
+        . "MIME-Version: 1.0\r\n"
+        . "Content-Type: text/plain; charset=UTF-8\r\n"
+        . "Content-Transfer-Encoding: base64\r\n";
+    $ok = $cmd('', ['220'])
+        && $cmd('EHLO ' . $domain, ['250'])
+        && $cmd('AUTH LOGIN', ['334'])
+        && $cmd(base64_encode($user), ['334'])
+        && $cmd(base64_encode((string)$cfg['pass']), ['235'])
+        && $cmd("MAIL FROM:<$user>", ['250'])
+        && $cmd("RCPT TO:<$to>", ['250', '251'])
+        && $cmd('DATA', ['354'])
+        && $cmd($headers . "\r\n" . rtrim(chunk_split(base64_encode($body), 76, "\r\n")) . "\r\n.", ['250']);
+    @fwrite($fp, "QUIT\r\n");
+    fclose($fp);
+    return $ok;
+}

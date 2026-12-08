@@ -4,6 +4,9 @@
 # La politique de sécurité (CSP) du site vitrine est dans les pages elles-mêmes,
 # le cache long des images/polices dans assets/.htaccess.
 Options -Indexes
+<Files "mail-config.php">
+  Require all denied
+</Files>
 DirectoryIndex index.html index.php
 ErrorDocument 404 /404/index.html
 
